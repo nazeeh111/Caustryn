@@ -110,3 +110,19 @@ perturbations leave all training predictions unchanged.
 ## Prior work
 
 Motion-derived radio apertures are established: [Wi-Vi](https://people.csail.mit.edu/fadel/wivi/design.html), [synthetic-aperture Wi-Fi imaging](https://arxiv.org/abs/1903.03895), and [X-AR](https://www.usenix.org/conference/nsdi23/presentation/boroushaki) use spatial samples or known motion in different hardware/target settings. [Magnitude-based multi-band phase retrieval](https://arxiv.org/abs/1903.02367) addresses hardware phase distortions by another route. This extension is an accessible falsifiable experiment inside PhaseGlass, not an invention of synthetic aperture or an independently validated physical sensing system.
+
+### When a held mode cannot be scored
+
+A held receiver closer than 0.15 m to a retained mode violates the
+synthetic model's exclusion radius. The mode remains in the result with
+`scored: false`, null compatibility and no predicted IQ or residuals.
+`excluded_receivers` lists the zero-based position and receiver indices.
+Studio displays both starting from 1. Keep the training packet intact
+and replace the held configuration **and** its matching simulated IQ.
+
+If every retained mode is excluded, `held-antenna-exclusion` means no
+test could run. With both scored and excluded modes,
+`held-partial-comparison` identifies the incomplete comparison.
+`scored_candidate_count` and `excluded_candidate_count` account for all
+retained modes. Only a scored candidate can pass or fail a residual check.
+No branch is removed or preferred as a consequence.

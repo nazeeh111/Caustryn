@@ -29,6 +29,8 @@ def _sweep_demo(challenge, save_held):
         "training_sha256": checks["training_sha256"],
         "training_status": result["fit"]["status"],
         "held_status": checks["status"],
+        "scored_candidate_count": checks["scored_candidate_count"],
+        "excluded_candidate_count": checks["excluded_candidate_count"],
         "candidates": [{key: value for key, value in candidate.items() if key != "predicted_iq"}
                        for candidate in checks["candidates"]],
         "indexing": checks["indexing"],

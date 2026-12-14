@@ -137,7 +137,9 @@ input. A rerun may differ in elapsed seconds or minor numerical details.
 
 When present, allowed_poses_m.json and plan.json use the same new training fit as result.json.
 The fit digest includes the runtime recorded in this export. A rerun has its own timing.
-Inspect both aggregate_compatible and position_checks on each held candidate.
+Check scored before interpreting aggregate_compatible and position_checks.
+An excluded mode has no comparison, null compatibility and a recovery note.
+Keep every retained mode. Do not count exclusions as failed predictions.
 A joint score can hide one bad position. The checks share the same fitted gains,
 so they do not supply independent evidence or confidence bounds.
 The planner can be replayed separately with `python rerun.py --plan`.

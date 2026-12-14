@@ -40,6 +40,19 @@ def exercise(browser, port, mirror, held, width):
     expect(page.locator("#trace-reading")).to_contain_text(f"{frequency} Hz")
     assert page.locator("#trace-sample").evaluate("el => getComputedStyle(el).outlineStyle !== 'none'")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if width == 1280:
+        result = json.loads(page.locator("#sweep-evidence").text_content())
+        blocked = json.loads(held)
+        for i, candidate in enumerate(result["fit"]["candidates"]):
+            blocked["rx_poses_m"][i][1] = candidate["position_m"]
+        page.locator("#validation-editor").fill(json.dumps(blocked))
+        page.locator("#apply-packets").click()
+        page.locator("#fit-button").click()
+        page.locator("#predict-button").click(timeout=35000)
+        expect(page.locator("#result-heading")).to_have_text("No held mode could be scored.", timeout=35000)
+        expect(page.locator("#prediction-copy")).to_contain_text("0.15 m")
+        expect(page.locator(".sweep-mode").first).to_contain_text("receiver 2")
+        expect(page.locator("#held-inspection")).to_be_hidden()
     page.locator("#validation-editor").fill("{}")
     expect(page.locator("#held-inspection")).to_be_hidden()
     assert not errors, errors

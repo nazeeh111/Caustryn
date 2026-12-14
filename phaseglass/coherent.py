@@ -326,9 +326,17 @@ def evaluate_sweep(training, validation):
         p = candidate["position_m"]
         signal = _forward(p, tx, held_poses, f)[0]
         if not np.isfinite(signal).all():
-            predictions.append({"candidate_index": index, "position_m": p, "status": "held-antenna-exclusion", "compatible": False,
-                                "predicted_iq": None, "relative_iq_residual": None, "reduced_residual": None,
-                                "aggregate_compatible": False, "position_checks": []})
+            conflicts = np.argwhere(np.linalg.norm(held_poses - p, axis=-1) < MIN_DISTANCE)
+            predictions.append({
+                "candidate_index": index, "position_m": p, "status": "held-antenna-exclusion",
+                "scored": False, "compatible": None, "aggregate_compatible": None,
+                "predicted_iq": None, "relative_iq_residual": None, "reduced_residual": None,
+                "position_checks": [],
+                "excluded_receivers": [{"position_index": int(position), "receiver_index": int(receiver)}
+                                       for position, receiver in conflicts],
+                "recovery": f"Use held configurations at least {MIN_DISTANCE:g} m from every retained "
+                            "mode and provide matching simulated IQ. Keep the original training packet.",
+            })
             continue
         gain = _decode_gain(candidate["fitted_gain"])
         predicted = signal * gain[None, :, :]
@@ -346,13 +354,16 @@ def evaluate_sweep(training, validation):
                   "held-position-mismatch" if aggregate else "held-model-mismatch")
         predictions.append({
             "candidate_index": index, "position_m": p, "status": status,
-            "compatible": compatible, "aggregate_compatible": aggregate,
+            "scored": True, "compatible": compatible, "aggregate_compatible": aggregate,
             "position_checks": checks, "predicted_iq": encode_complex(predicted),
             "relative_iq_residual": relative, "reduced_residual": reduced,
         })
-    compatible_count = sum(item["compatible"] for item in predictions)
+    scored = sum(item["scored"] for item in predictions)
+    compatible_count = sum(item["compatible"] is True for item in predictions)
     status = ("unidentifiable-training-family" if not modes else
+              "held-antenna-exclusion" if not scored else
               "training-refused-or-held" if fit["status"] in {"model-mismatch-or-search-failure", "unidentifiable-local-family", "weakly-constrained-hold"} else
+              "held-partial-comparison" if scored < len(modes) else
               "held-position-mismatch" if not compatible_count and any(p["aggregate_compatible"] for p in predictions) else
               "held-model-mismatch" if not compatible_count else
               "held-results-vary-no-mode-selection" if compatible_count < len(modes) else
@@ -360,11 +371,12 @@ def evaluate_sweep(training, validation):
     return {"fit": fit, "validation": {
         "schema": "coherent-held-prediction-v1", "training_sha256": fit["training_sha256"],
         "status": status, "held_positions": len(held_poses), "candidate_count": len(predictions),
+        "scored_candidate_count": scored, "excluded_candidate_count": len(predictions) - scored,
         "compatible_candidate_count": compatible_count, "candidates": predictions,
         "gain_refitted": False, "location_refitted": False, "mode_selected_using_held_iq": False,
         "acceptance_policy": "Require both joint and per-position reduced RSS <=3, or noiseless relative residual <=1e-6. No mode selected or removed by held IQ.",
         "noise_policy": "Shared fitted gains correlate positions. Position checks use marginal variances. Neither test calibrates position uncertainty or simultaneous coverage.",
-        "indexing": "Zero-based positions and transmitter-major pairs. Largest pair is the first maximum squared residual contribution across frequencies.",
+        "indexing": "Zero-based positions, receivers and transmitter-major pairs. Largest pair is the first maximum squared residual contribution across frequencies.",
         "warnings": WARNINGS.copy(),
     }}
 

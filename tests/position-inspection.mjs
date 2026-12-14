@@ -24,7 +24,7 @@ const $ = id => {
 function plot(name) {
   const squares = [];
   const context = {
-    setTransform(){}, clearRect(){}, beginPath(){}, moveTo(){}, lineTo(){}, stroke(){}, setLineDash(){},
+    fillText(){}, setTransform(){}, clearRect(){}, beginPath(){}, moveTo(){}, lineTo(){}, stroke(){}, setLineDash(){},
     fillRect(...args){ squares.push(args); },
   };
   $(name).getContext = () => context;
@@ -70,3 +70,30 @@ state.held = null;
 script.renderHeldInspection();
 assert.ok($('held-inspection').hidden);
 console.log("Held-only position, pair, sample, visible one-frequency points and stale-selection checks passed");
+
+// A geometric exclusion makes a comparison unavailable, independent of fit quality.
+const excluded = {
+  status:'held-antenna-exclusion', compatible:null, predicted_iq:null, position_checks:[],
+  excluded_receivers:[{position_index:0,receiver_index:1}], recovery:'Use 0.15 m separation and matching IQ.',
+};
+state.current.training.rx_poses_m = [[]];
+state.current.validation.rx_poses_m = [[],[]];
+state.fit = {status:'multiple-compatible-modes', training_sha256:'a'.repeat(64), grid_positions:2,
+             candidates:[{position_m:[1,2,3]}, {position_m:[1,2,4]}]};
+state.held = {status:'held-antenna-exclusion', candidates:[excluded,excluded]};
+const ui = vm.createContext({$, state, document:{createElement:()=>new Element()},
+  viewer:{set(){}}, controls(){}, format:String, devicePixelRatio:1});
+vm.runInContext(source.slice(source.indexOf('function render()'),end),ui);
+$('pose-view').value='t0';
+ui.render();
+assert.match($('result-heading').textContent,/No held mode could be scored/);
+assert.match($('sweep-candidates').children[0].children[2].textContent,/unavailable · Held 1, receiver 2/);
+assert.match($('prediction-copy').textContent,/0.15 m separation/);
+assert.doesNotMatch($('prediction-copy').textContent,/Fit first|failed/);
+assert.equal($('held-inspection').hidden,true);
+state.held = {status:'held-partial-comparison', candidate_count:2, scored_candidate_count:1,
+  compatible_candidate_count:0, candidates:[excluded,{status:'held-model-mismatch',compatible:false,reduced_residual:12}]};
+ui.render();
+assert.match($('result-copy').textContent,/1 of 2 scored/);
+assert.match($('sweep-candidates').children[1].children[2].textContent,/failed held check/);
+console.log('Geometry exclusions and partial comparisons retain distinct scored-mode labels');

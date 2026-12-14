@@ -125,3 +125,32 @@ def test_cli_help_is_lightweight_and_public_api_still_resolves():
     assert phaseglass.solve is inverse.solve
     assert phaseglass.simulate is simulation.simulate
     assert phaseglass.suggest_intervention is inverse.suggest_intervention
+
+
+def test_excluded_geometry_is_unscored_and_mixed_results_keep_both_modes():
+    train = json.loads((EXAMPLES / "mirror.training.json").read_text())
+    clean = json.loads((EXAMPLES / "mirror.validation.json").read_text())
+    fit = coherent.solve_sweep(train)
+    assert len(fit["candidates"]) == 2
+    all_excluded = deepcopy(clean)
+    for i, mode in enumerate(fit["candidates"]):
+        all_excluded["rx_poses_m"][i][1] = mode["position_m"]
+    mixed = deepcopy(all_excluded)
+    mixed["rx_poses_m"][1] = clean["rx_poses_m"][1]
+    with patch.object(coherent, "solve_sweep", return_value=fit):
+        blocked = coherent.evaluate_sweep(train, all_excluded)["validation"]
+        partial = coherent.evaluate_sweep(train, mixed)["validation"]
+    assert blocked["status"] == "held-antenna-exclusion"
+    assert blocked["scored_candidate_count"] == 0 and blocked["excluded_candidate_count"] == 2
+    for i, item in enumerate(blocked["candidates"]):
+        assert not item["scored"] and item["predicted_iq"] is None
+        assert item["compatible"] is item["aggregate_compatible"] is None
+        assert item["position_checks"] == []
+        assert item["excluded_receivers"] == [{"position_index": i, "receiver_index": 1}]
+        assert "0.15 m" in item["recovery"] and "matching simulated IQ" in item["recovery"]
+    assert partial["status"] == "held-partial-comparison"
+    assert partial["scored_candidate_count"] == partial["excluded_candidate_count"] == 1
+    assert partial["candidate_count"] == 2 and not partial["mode_selected_using_held_iq"]
+    excluded, scored = partial["candidates"]
+    assert not excluded["scored"] and scored["scored"]
+    assert scored["predicted_iq"] and len(scored["position_checks"]) == 2

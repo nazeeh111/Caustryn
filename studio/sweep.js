@@ -125,6 +125,13 @@ function render() {
     summary[0] = "Held checks disagree across modes.";
     summary[1] = "Compare every prediction. Withheld observations never select a preferred mode.";
   }
+  if (held?.status === "held-antenna-exclusion") {
+    summary[0] = "No held mode could be scored.";
+    summary[1] = "The held receiver geometry excludes every retained mode. Review the affected receivers below and supply new held positions with matching simulated IQ.";
+  } else if (held?.status === "held-partial-comparison") {
+    summary[0] = "Only some modes could be scored.";
+    summary[1] = `${held.scored_candidate_count} of ${held.candidate_count} scored · ${held.compatible_candidate_count} compatible. Keep all modes and replace the excluded held configurations with matching simulated IQ.`;
+  }
   $("result-heading").textContent = summary[0]; $("result-copy").textContent = summary[1];
   const list = $("sweep-candidates"); list.replaceChildren();
   (fit?.candidates || []).forEach((candidate, index) => {
@@ -132,7 +139,16 @@ function render() {
     const title = document.createElement("strong"); title.textContent = `Mode ${index + 1} · [${candidate.position_m.map(x => format(x, 4)).join(", ")}] m`; button.append(title);
     const detail = document.createElement("span"); detail.textContent = `Training ${diagnostic(candidate)} · local rank ${candidate.local_jacobian_rank}/3`; button.append(detail);
     const prediction = held?.candidates[index];
-    if (prediction) { const line = document.createElement("div"); line.className = prediction.compatible ? "" : "refused"; line.textContent = `Held joint ${diagnostic(prediction)} · ${prediction.compatible ? "compatible under assumptions" : "prediction refused"}`; button.append(line); }
+    if (prediction) {
+      const line = document.createElement("div");
+      if (prediction.status === "held-antenna-exclusion") {
+        line.textContent = "Held score unavailable · " + excludedReceivers(prediction);
+      } else {
+        line.className = prediction.compatible ? "" : "refused";
+        line.textContent = `Held joint ${diagnostic(prediction)} · ${prediction.compatible ? "compatible under assumptions" : "failed held check"}`;
+      }
+      button.append(line);
+    }
     button.onclick = () => {
       state.selected = index;
       render();
@@ -156,6 +172,12 @@ function render() {
   $("sweep-evidence").textContent = fit ? JSON.stringify({ fit, validation: held }, null, 2) : "No result yet.";
   renderHeldInspection(); drawPrediction(); controls();
 }
+function excludedReceivers(prediction) {
+  const receivers = prediction.excluded_receivers || [];
+  return receivers.length ? receivers.map(r =>
+    `Held ${r.position_index + 1}, receiver ${r.receiver_index + 1}`).join(" · ") : "antenna exclusion";
+}
+
 function diagnostic(check) {
   if (Number.isFinite(check.reduced_residual)) return `reduced RSS ${format(check.reduced_residual)}`;
   return Number.isFinite(check.relative_iq_residual)
@@ -230,7 +252,19 @@ function drawPrediction() {
   const residualCanvas = $("residual-plot"), residualCtx = residualCanvas.getContext("2d"), residualRect = residualCanvas.getBoundingClientRect();
   residualCanvas.width = Math.round(residualRect.width*dpr); residualCanvas.height = Math.round(residualRect.height*dpr); residualCtx.setTransform(dpr,0,0,dpr,0,0); residualCtx.clearRect(0,0,residualRect.width,residualRect.height);
   for (const id of ["prediction-legend", "prediction-range", "residual-heading", "residual-range"]) $(id).hidden = true;
-  if (!prediction?.predicted_iq || !measured) { ctx.fillStyle="#8ca2b2"; ctx.font="12px sans-serif"; ctx.fillText("Fit first, then predict the held positions.", 16, 35); $("prediction-copy").textContent = "Measured and predicted IQ appear here after held-position evaluation. No held observations are used to refit or select a mode."; return; }
+  if (!prediction?.predicted_iq || !measured) {
+    const excluded = prediction?.status === "held-antenna-exclusion";
+    const label = excluded ? "Geometry prevents a held score." :
+      state.held ? "No scored prediction is available." : "Fit first, then predict the held positions.";
+    ctx.fillStyle="#8ca2b2"; ctx.font="12px sans-serif"; ctx.fillText(label, 16, 35);
+    canvas.setAttribute("aria-label",label);
+    residualCanvas.setAttribute("aria-label","No residual available");
+    $("prediction-copy").textContent = excluded
+      ? `${excludedReceivers(prediction)}. ${prediction.recovery || "Replace the held configuration and its simulated IQ."}`
+      : state.held ? "Review the training outcome before evaluating a held comparison."
+        : "Measured and predicted IQ appear here after held-position evaluation. No held observations are used to refit or select a mode.";
+    return;
+  }
   const predicted = prediction.predicted_iq;
   const pair = state.tracePair ?? 0, pose = state.tracePosition ?? null;
   const trace = matrix => pose === null ? matrix.flatMap(p => p[pair]) : matrix[pose][pair];
