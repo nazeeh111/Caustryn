@@ -24,3 +24,18 @@
 
 /* Text legends remain legible while plot lines keep their pose boundaries. */
 .plot-legend:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 16px;margin:6px 12px 14px;font-size:12px;line-height:1.5}.plot-legend span:nth-child(1){color:#73d4df}.plot-legend span:nth-child(2){color:#d6f87b}.plot-legend span:nth-child(3){color:#f5ad75}.plot-legend span:nth-child(4){color:#c49eef}.prediction-wrap .plot-caption{font-size:12px;line-height:1.5;color:#becdd6;margin:10px 12px}
+
+#held-inspection { margin: 0 12px 20px; color: #d3e1e7; }
+#held-inspection h3 { font-size: 15px; margin-bottom: 12px; }
+#position-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.position-check { display: grid; gap: 5px; padding: 14px; text-align: left; font-size: 12px; line-height: 1.45; background: #192a32; color: #d3e1e7; border: 1px solid #6d8999; border-radius: 5px; cursor: pointer; }
+.position-check strong { color: #d6f87b; }
+.position-check.mismatch { border-color: #f5ad75; }
+.position-check.mismatch strong { color: #f5ad75; }
+.position-check span:last-child { color: #8de4ed; text-decoration: underline; }
+.trace-controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0 12px; }
+.trace-controls label { display: grid; gap: 7px; min-width: 0; font-size: 12px; flex: 1 1 176px; }
+.trace-controls select { font-size: 13px; min-height: 38px; border-color: #6d8999; }
+.trace-controls input { width: 100%; margin: 0; accent-color: #d6f87b; min-height: 30px; }
+#trace-reading { display: block; padding: 12px; font: 12px/1.65 ui-monospace, monospace; overflow-wrap: anywhere; background: #101c24; }
+#held-inspection :focus-visible { outline: 2px solid #d6f87b; outline-offset: 3px; }

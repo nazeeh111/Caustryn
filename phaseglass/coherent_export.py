@@ -8,7 +8,7 @@ import zipfile
 
 from . import __version__
 from .coherent import evaluate_sweep, solve_sweep, training_hash
-from .coherent_plan import plan_sweep
+from .coherent_plan import _rank_poses
 from .io import MAX_INPUT, decode, encoded
 from .resources import resource_root
 
@@ -135,7 +135,11 @@ Omit --output to print new JSON to stdout. Existing outputs are refused. result.
 is the calculation freshly recomputed at export; the runner never reads it as fit
 input. A rerun may differ in elapsed seconds or minor numerical details.
 
-When present, allowed_poses_m.json and plan.json record a fresh training-only planning calculation.
+When present, allowed_poses_m.json and plan.json use the same new training fit as result.json.
+The fit digest includes the runtime recorded in this export. A rerun has its own timing.
+Inspect both aggregate_compatible and position_checks on each held candidate.
+A joint score can hide one bad position. The checks share the same fitted gains,
+so they do not supply independent evidence or confidence bounds.
 The planner can be replayed separately with `python rerun.py --plan`.
 training.json is the only fitting input. If supplied, validation.json describes
 known held receiver positions and IQ tied to the exact canonical training hash.
@@ -187,7 +191,10 @@ def export_sweep(request):
     training = request["training"]
     result = (evaluate_sweep(training, request["validation"]) if "validation" in request
               else solve_sweep(training))
-    plan = plan_sweep(training, request["allowed_poses_m"]) if "allowed_poses_m" in request else None
+    plan = None
+    if "allowed_poses_m" in request:
+        fit = result["fit"] if "validation" in request else result
+        plan = _rank_poses(training, request["allowed_poses_m"], export_fit=fit)
     root = resource_root()
     files = {"training.json": encoded(training), "result.json": encoded(result),
              "rerun.py": RUNNER.encode(), "README.md": GUIDE.encode(),

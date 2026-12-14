@@ -12,6 +12,37 @@ The saved signals come from a simulation of one idealized point scatterer. The S
 
 A proposed out-of-plane receiver move could distinguish them under the model. A separate changing-response counterfeit passes held prediction while **3.488 m from its simulated generator**. Passing a check does not prove the hardware-response assumption.
 
+## Find a failure hidden by the average
+
+After [installation](#install-and-run), run these commands from any directory.
+They use a synthetic coplanar sweep packaged in the wheel.
+
+```sh
+caustryn sweep-demo
+caustryn sweep-demo --challenge --save-held changed-held.json
+```
+
+Both runs fit the same five training configurations. The challenge changes
+only one channel at the second held position. Both mirror locations still
+predict the same signals, so the comparison keeps both.
+
+| Reduced residual | Original | Challenge |
+| --- | ---: | ---: |
+| Joint prediction | 0.898 | 2.292 |
+| Held position 1 | 0.926 | 0.926 |
+| Held position 2 | 0.850 | **3.556** |
+
+The joint score passes the diagnostic limit of 3. The second position
+fails. The command reports `held-position-mismatch` and retains the
+original joint decision in `aggregate_compatible`.
+
+In the [local sweep Studio](http://127.0.0.1:6365/sweep.html), choose the
+mirror example. Open **Edit or import the experiment**, replace just the
+held packet with the contents of `changed-held.json`, then apply, fit and
+predict. Select **Held 2** in the signal panel to inspect pair 1. The sample
+control shows measured and predicted real and imaginary values at each
+frequency. [How the two checks work](docs/COHERENT.md#joint-and-position-checks).
+
 ## Fit here, predict there
 
 [Explore the three recorded experiments in your browser](https://nazeeh111.github.io/Caustryn/demo/), then open **http://127.0.0.1:6365/sweep.html** after the installation below for new calculations. The public replay is read-only; the local workshop fits your inputs. A coherent
@@ -157,6 +188,7 @@ node tests/studio-inputs.mjs studio/app.js
 node tests/sweep-controls.mjs studio/sweep.js
 node tests/plan-presentation.mjs studio/sweep.js
 node tests/sweep-plot.mjs studio/sweep.js
+node tests/position-inspection.mjs studio/sweep.js
 python tools/replay_evidence.py --output evidence.json
 ```
 

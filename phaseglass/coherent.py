@@ -118,7 +118,12 @@ def validate_training(data):
 
 
 def _forward(points, tx, poses, frequencies):
-    return np.stack([channels(points, tx, rx, frequencies) for rx in poses], axis=1)
+    # Compute transmitter paths and the point grid once for the entire sweep.
+    # A point excluded at any position is inadmissible for the coherent fit.
+    receivers = np.asarray(poses).reshape(-1, 3)
+    h = channels(points, tx, receivers, frequencies)
+    ordered = h.reshape(len(h), len(tx), len(poses), len(poses[0]), len(frequencies))
+    return ordered.swapaxes(1, 2).reshape(len(h), len(poses), -1, len(frequencies))
 
 
 def _profile(signal, y):
@@ -277,6 +282,35 @@ def _validate_held(training, validation, checked):
     return poses, y
 
 
+def _held_scores(residual, signal, strength, sigma):
+    """Joint reduced RSS and marginal squared component errors at a fixed mode.
+
+    For each pair and frequency, C = I + h h* / strength. Completing the
+    square gives r* C^-1 r = ||r - h u||² + strength |u|². This avoids
+    subtracting nearly equal energies. No prediction or fitted gain changes.
+    """
+    r = residual / sigma
+    energy = abs(signal) ** 2
+    u = np.sum(signal.conj() * r, axis=0) / (strength + np.sum(energy, axis=0))
+    joint = np.sum(abs(r - signal * u) ** 2) + np.sum(strength * abs(u) ** 2)
+    marginal = abs(r) ** 2 / (1 + energy / strength)
+    return float(joint / (2 * r.size)), marginal
+
+
+def _position_checks(residual, observed, marginal):
+    checks = []
+    for i, (error, held) in enumerate(zip(residual, observed, strict=True)):
+        relative = float(np.linalg.norm(error) / np.linalg.norm(held))
+        squared = abs(error) ** 2 if marginal is None else marginal[i]
+        reduced = None if marginal is None else float(squared.mean() / 2)
+        checks.append({
+            "position_index": i, "relative_iq_residual": relative, "reduced_residual": reduced,
+            "compatible": relative <= 1e-6 if reduced is None else reduced <= 3,
+            "largest_pair_index": int(np.argmax(squared.sum(axis=1))),
+        })
+    return checks
+
+
 def evaluate_sweep(training, validation):
     """Solve fresh training ONLY, then predict every retained mode without refit."""
     checked = validate_training(training)
@@ -293,31 +327,33 @@ def evaluate_sweep(training, validation):
         signal = _forward(p, tx, held_poses, f)[0]
         if not np.isfinite(signal).all():
             predictions.append({"candidate_index": index, "position_m": p, "status": "held-antenna-exclusion", "compatible": False,
-                                "predicted_iq": None, "relative_iq_residual": None, "reduced_residual": None})
+                                "predicted_iq": None, "relative_iq_residual": None, "reduced_residual": None,
+                                "aggregate_compatible": False, "position_checks": []})
             continue
         gain = _decode_gain(candidate["fitted_gain"])
         predicted = signal * gain[None, :, :]
         residual = predicted-held_y
         relative = float(np.linalg.norm(residual)/np.linalg.norm(held_y))
-        reduced = None
+        reduced = marginal = None
         if sigma:
             train_signal = _forward(p, tx, train_poses, f)[0]
             strength = np.sum(abs(train_signal)**2, axis=0)
-            rss = 0.
-            for pair in range(signal.shape[1]):
-                for fi in range(signal.shape[2]):
-                    h = signal[:, pair, fi]
-                    covariance = np.eye(len(h), dtype=complex) + np.outer(h, h.conj())/strength[pair, fi]
-                    r = residual[:, pair, fi]/sigma
-                    rss += float(np.real(np.vdot(r, np.linalg.solve(covariance, r))))
-            reduced = rss/(2*held_y.size)
-        compatible = reduced <= 3 if sigma else relative <= 1e-6
-        predictions.append({"candidate_index": index, "position_m": p, "status": "compatible-conditional-model" if compatible else "held-model-mismatch",
-                            "compatible": bool(compatible), "predicted_iq": encode_complex(predicted), "relative_iq_residual": relative,
-                            "reduced_residual": reduced})
+            reduced, marginal = _held_scores(residual, signal, strength, sigma)
+        checks = _position_checks(residual, held_y, marginal)
+        aggregate = reduced <= 3 if sigma else relative <= 1e-6
+        compatible = aggregate and all(item["compatible"] for item in checks)
+        status = ("compatible-conditional-model" if compatible else
+                  "held-position-mismatch" if aggregate else "held-model-mismatch")
+        predictions.append({
+            "candidate_index": index, "position_m": p, "status": status,
+            "compatible": compatible, "aggregate_compatible": aggregate,
+            "position_checks": checks, "predicted_iq": encode_complex(predicted),
+            "relative_iq_residual": relative, "reduced_residual": reduced,
+        })
     compatible_count = sum(item["compatible"] for item in predictions)
     status = ("unidentifiable-training-family" if not modes else
               "training-refused-or-held" if fit["status"] in {"model-mismatch-or-search-failure", "unidentifiable-local-family", "weakly-constrained-hold"} else
+              "held-position-mismatch" if not compatible_count and any(p["aggregate_compatible"] for p in predictions) else
               "held-model-mismatch" if not compatible_count else
               "held-results-vary-no-mode-selection" if compatible_count < len(modes) else
               "all-retained-modes-compatible-conditional-coherence")
@@ -326,8 +362,9 @@ def evaluate_sweep(training, validation):
         "status": status, "held_positions": len(held_poses), "candidate_count": len(predictions),
         "compatible_candidate_count": compatible_count, "candidates": predictions,
         "gain_refitted": False, "location_refitted": False, "mode_selected_using_held_iq": False,
-        "acceptance_policy": "Diagnostic reduced held RSS <=3, or noiseless relative residual <=1e-6. No mode is removed or selected from held IQ.",
-        "noise_policy": "Propagates circular gain-estimation noise at the fixed fitted point; does not calibrate position uncertainty or confidence coverage.",
+        "acceptance_policy": "Require both joint and per-position reduced RSS <=3, or noiseless relative residual <=1e-6. No mode selected or removed by held IQ.",
+        "noise_policy": "Shared fitted gains correlate positions. Position checks use marginal variances. Neither test calibrates position uncertainty or simultaneous coverage.",
+        "indexing": "Zero-based positions and transmitter-major pairs. Largest pair is the first maximum squared residual contribution across frequencies.",
         "warnings": WARNINGS.copy(),
     }}
 

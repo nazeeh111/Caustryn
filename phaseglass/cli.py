@@ -6,6 +6,39 @@ import sys
 from .io import encoded, read_json, write_new
 
 
+def _sweep_demo(challenge, save_held):
+    """A first calculation from the wheel, without hardware, a server or a checkout."""
+    from .resources import resource_root
+    from .server import analyze
+
+    examples = resource_root() / "examples" / "coherent"
+    training = read_json(examples / "mirror.training.json")
+    held = read_json(examples / "mirror.validation.json")
+    if challenge:
+        # Illustrative held-only perturbation. Keep every training value fixed.
+        values = held["iq"]["real"][1][1]
+        shift = 6 * training["noise_std_per_component"]
+        held["iq"]["real"][1][1] = [x + shift for x in values]
+    result = analyze("sweep-evaluate", {"training": training, "validation": held})
+    if save_held:
+        write_new(save_held, encoded(held) + b"\n")
+    checks = result["validation"]
+    summary = {
+        "example": "Synthetic coplanar mirror. No hardware or physical calibration.",
+        "change": "Held position 2, pair 1, real component shifted by 6 stated noise SD." if challenge else None,
+        "training_sha256": checks["training_sha256"],
+        "training_status": result["fit"]["status"],
+        "held_status": checks["status"],
+        "candidates": [{key: value for key, value in candidate.items() if key != "predicted_iq"}
+                       for candidate in checks["candidates"]],
+        "indexing": checks["indexing"],
+        "acceptance_policy": checks["acceptance_policy"],
+        "noise_policy": checks["noise_policy"],
+        "saved_held_packet": save_held,
+    }
+    sys.stdout.buffer.write(encoded(summary) + b"\n")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="phaseglass",
@@ -14,10 +47,19 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     studio = commands.add_parser("studio", help="Open loopback experiment studio")
     studio.add_argument("--port", type=int, default=6365)
-    for name in ("sweep-plan", "sweep-solve", "sweep-evaluate", "sweep-export"):
-        command = commands.add_parser(name, help="Coherent receiver sweep, under a trusted stable-response assumption")
+    demo = commands.add_parser("sweep-demo", help="Check two mirror modes against a packaged synthetic sweep")
+    demo.add_argument("--challenge", action="store_true", help="Introduce one localized held-only error")
+    demo.add_argument("--save-held", metavar="FILE", help="Write the exact held packet to a new JSON file")
+    for name, help_text in (
+        ("sweep-plan", "Rank allowed positions using only the training sweep"),
+        ("sweep-solve", "Fit the training sweep without held IQ"),
+        ("sweep-evaluate", "Predict every held position for every retained training mode"),
+        ("sweep-export", "Bundle inputs, fresh results, optional plan and source for replay"),
+    ):
+        command = commands.add_parser(name, help=help_text)
         command.add_argument("input", help="Blind training sweep JSON")
-        command.add_argument("--validation", help="Separate held-position JSON", required=name == "sweep-evaluate")
+        if name in {"sweep-evaluate", "sweep-export"}:
+            command.add_argument("--validation", help="Separate held-position JSON", required=name == "sweep-evaluate")
         command.add_argument("--output", help="New output file; never overwritten", required=name == "sweep-export")
         if name in {"sweep-plan", "sweep-export"}:
             command.add_argument("--allowed-poses", required=name == "sweep-plan", help="JSON list of allowed receiver configurations")
@@ -48,6 +90,9 @@ def main(argv=None):
 
             serve(args.port)
             return 0
+        if args.command == "sweep-demo":
+            _sweep_demo(args.challenge, args.save_held)
+            return 0
         source = read_json(args.input)
         from .server import analyze
 
@@ -55,7 +100,7 @@ def main(argv=None):
         if args.command.startswith("sweep-"):
             if getattr(args, "allowed_poses", None):
                 payload["allowed_poses_m"] = read_json(args.allowed_poses)
-            if args.validation:
+            if getattr(args, "validation", None):
                 payload["validation"] = read_json(args.validation)
             if args.command == "sweep-export" and args.context:
                 payload["context"] = read_json(args.context)
