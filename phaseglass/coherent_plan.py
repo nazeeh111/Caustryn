@@ -27,6 +27,12 @@ def _directed(train_a, new_a, gain_a, train_b, new_b):
 
 
 def plan_sweep(training, allowed_poses_m):
+    """The public planner always performs a fresh training-only calculation."""
+    return _rank_poses(training, allowed_poses_m)
+
+
+def _rank_poses(training, allowed_poses_m, *, export_fit=None):
+    """An export can reuse its own fresh training fit, never client-provided results."""
     tx, poses, frequencies, y, sigma, _, _ = validate_training(training)
     if type(allowed_poses_m) is not list or not 1 <= len(allowed_poses_m) <= MAX_CANDIDATES:
         raise ValueError("Provide 1..64 explicitly allowed receiver configurations")
@@ -35,7 +41,9 @@ def plan_sweep(training, allowed_poses_m):
         raise ValueError("Allowed poses must preserve receiver count and pair indexing")
     if any(np.array_equal(p, q) for i, p in enumerate(allowed) for q in allowed[:i]) or any(np.array_equal(p, q) for p in allowed for q in poses):
         raise ValueError("Allowed poses must be distinct and different from training positions")
-    fit = solve_sweep(training)
+    fit = solve_sweep(training) if export_fit is None else export_fit
+    if fit["training_sha256"] != canonical_training_sha256(training):
+        raise ValueError("Pose plan needs a fit of this exact training packet")
     result_hash = canonical_training_sha256(fit)
     out = {"schema": "coherent-next-pose-plan-v1", "training_sha256": fit["training_sha256"],
            "fit_sha256": result_hash, "fit": fit, "gain_assumption": COHERENCE_ASSUMPTION,

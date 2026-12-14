@@ -1,7 +1,7 @@
 // Original coherent sweep workflow. MIT. No truth is passed to inference.
 import { SceneViewer } from "./viewer.js";
 const $ = (id) => document.getElementById(id);
-const state = { examples: [], current: null, fit: null, held: null, selected: 0, revision: 0, busy: false, pending: false, controller: null };
+const state = { examples: [], current: null, fit: null, held: null, selected: 0, tracePair: 0, tracePosition: null, revision: 0, busy: false, pending: false, controller: null };
 const viewer = new SceneViewer($("sweep-canvas"), (index) => { state.selected = index; render(); });
 const format = (value, digits = 3) => Number.isFinite(value) ? value.toFixed(digits) : "not defined";
 const status = (text, error = false) => { $("sweep-status").textContent = text; $("sweep-dot").style.background = error ? "#f5ad75" : "#d6f87b"; };
@@ -84,6 +84,16 @@ function setCurrent(example) {
   $("case-description").textContent = example.description;
   $("allowed-poses-hint").textContent = poseGuidance(example.training);
   $("reveal-truth").checked = false; $("include-context").checked = false;
+  state.tracePair = 0; state.tracePosition = null;
+  $("trace-sample").value = "0";
+  const position = $("trace-position"), pair = $("trace-pair");
+  position.replaceChildren(new Option("All held positions", "all"));
+  example.validation?.rx_poses_m.forEach((_, i) => position.add(new Option(`Held ${i + 1}`, String(i))));
+  pair.replaceChildren();
+  const receivers = example.training.rx_poses_m[0].length;
+  for (let i = 0; i < receivers * example.training.tx_m.length; i++) {
+    pair.add(new Option(`Pair ${i} · TX ${Math.floor(i/receivers)+1} / RX ${i%receivers+1}`, String(i)));
+  }
   const view = $("pose-view"); view.replaceChildren();
   example.training.rx_poses_m.forEach((_, i) => view.add(new Option(`Training position ${i + 1}`, `t${i}`)));
   example.validation?.rx_poses_m.forEach((_, i) => view.add(new Option(`Held position ${i + 1}`, `h${i}`)));
@@ -108,15 +118,43 @@ function render() {
   };
   const summary = fit ? summaries[fit.status] || [fit.status, "Inspect the calculation evidence and model assumptions."] : ["A fit is a question.", "The fit receives only the training packet. Held IQ and simulated truth remain separate."];
   if (held?.status === "held-model-mismatch") { summary[0] = "Held prediction failed."; summary[1] = "The training fit did not predict the unseen receiver observations. It remains recorded as a failed test, without refitting."; }
+  if (held?.status === "held-position-mismatch") {
+    summary[0] = "A held position failed.";
+    summary[1] = "A joint score passed while a position failed its own check. Inspect each position below. All training modes remain visible.";
+  } else if (held?.status === "held-results-vary-no-mode-selection") {
+    summary[0] = "Held checks disagree across modes.";
+    summary[1] = "Compare every prediction. Withheld observations never select a preferred mode.";
+  }
+  if (held?.status === "held-antenna-exclusion") {
+    summary[0] = "No held mode could be scored.";
+    summary[1] = "The held receiver geometry excludes every retained mode. Review the affected receivers below and supply new held positions with matching simulated IQ.";
+  } else if (held?.status === "held-partial-comparison") {
+    summary[0] = "Only some modes could be scored.";
+    summary[1] = `${held.scored_candidate_count} of ${held.candidate_count} scored · ${held.compatible_candidate_count} compatible. Keep all modes and replace the excluded held configurations with matching simulated IQ.`;
+  }
   $("result-heading").textContent = summary[0]; $("result-copy").textContent = summary[1];
   const list = $("sweep-candidates"); list.replaceChildren();
   (fit?.candidates || []).forEach((candidate, index) => {
     const button = document.createElement("button"); button.className = "sweep-mode"; button.setAttribute("aria-pressed", String(index === state.selected));
     const title = document.createElement("strong"); title.textContent = `Mode ${index + 1} · [${candidate.position_m.map(x => format(x, 4)).join(", ")}] m`; button.append(title);
-    const detail = document.createElement("span"); detail.textContent = `Training residual ${format(candidate.reduced_residual)} · local rank ${candidate.local_jacobian_rank}/3`; button.append(detail);
+    const detail = document.createElement("span"); detail.textContent = `Training ${diagnostic(candidate)} · local rank ${candidate.local_jacobian_rank}/3`; button.append(detail);
     const prediction = held?.candidates[index];
-    if (prediction) { const line = document.createElement("div"); line.className = prediction.compatible ? "" : "refused"; line.textContent = `Held residual ${format(prediction.reduced_residual)} · ${prediction.compatible ? "compatible under assumptions" : "prediction refused"}`; button.append(line); }
-    button.onclick = () => { state.selected = index; render(); }; list.append(button);
+    if (prediction) {
+      const line = document.createElement("div");
+      if (prediction.status === "held-antenna-exclusion") {
+        line.textContent = "Held score unavailable · " + excludedReceivers(prediction);
+      } else {
+        line.className = prediction.compatible ? "" : "refused";
+        line.textContent = `Held joint ${diagnostic(prediction)} · ${prediction.compatible ? "compatible under assumptions" : "failed held check"}`;
+      }
+      button.append(line);
+    }
+    button.onclick = () => {
+      state.selected = index;
+      render();
+      $("sweep-candidates").children[index].focus();
+    };
+    list.append(button);
   });
   $("sweep-diagnostics").replaceChildren();
   if (fit) {
@@ -132,8 +170,80 @@ function render() {
     const q = document.createElement("p"); q.textContent = current.truth.warning || "Context is separately supplied and unverified."; $("sweep-truth").append(q);
   }
   $("sweep-evidence").textContent = fit ? JSON.stringify({ fit, validation: held }, null, 2) : "No result yet.";
-  drawPrediction(); controls();
+  renderHeldInspection(); drawPrediction(); controls();
 }
+function excludedReceivers(prediction) {
+  const receivers = prediction.excluded_receivers || [];
+  return receivers.length ? receivers.map(r =>
+    `Held ${r.position_index + 1}, receiver ${r.receiver_index + 1}`).join(" · ") : "antenna exclusion";
+}
+
+function diagnostic(check) {
+  if (Number.isFinite(check.reduced_residual)) return `reduced RSS ${format(check.reduced_residual)}`;
+  return Number.isFinite(check.relative_iq_residual)
+    ? `relative IQ error ${check.relative_iq_residual.toExponential(3)}`
+    : "unavailable";
+}
+
+function renderHeldInspection() {
+  const prediction = state.held?.candidates[state.selected];
+  const checks = prediction?.position_checks || [];
+  $("held-inspection").hidden = !checks.length;
+  if (!checks.length) return;
+  const aggregate = prediction.aggregate_compatible ? "passes" : "fails";
+  $("joint-check").textContent = `Mode ${state.selected + 1} · joint ${diagnostic(prediction)} · ${aggregate}`;
+  const limit = state.current.training.noise_std_per_component ? "reduced RSS ≤ 3" : "relative IQ error ≤ 10⁻⁶";
+  $("position-rule").textContent = `Require ${limit} jointly and at every position across all pairs and frequencies. Positions share fitted gains. This is a diagnostic check only.`;
+  const buttons = $("position-checks");
+  buttons.replaceChildren();
+  for (const check of checks) {
+    const {position_index: position, largest_pair_index: pair} = check;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = check.compatible ? "position-check" : "position-check mismatch";
+    const title = document.createElement("strong");
+    title.textContent = `Held ${position + 1} · ${check.compatible ? "passes" : "fails"}`;
+    const metric = document.createElement("span");
+    metric.textContent = diagnostic(check);
+    const action = document.createElement("span");
+    action.textContent = `Inspect largest contribution · pair ${pair}`;
+    button.append(title, metric, action);
+    button.onclick = () => {
+      $("trace-position").value = String(position);
+      $("trace-pair").value = String(pair);
+      selectTrace();
+      $("trace-pair").focus();
+    };
+    buttons.append(button);
+  }
+  const slider = $("trace-sample");
+  const frequencies = state.current.training.frequencies_hz;
+  const count = frequencies.length * (state.tracePosition === null ? checks.length : 1);
+  slider.max = String(count - 1);
+  slider.disabled = count < 2;
+  const read = () => {
+    const index = Number(slider.value);
+    const position = state.tracePosition ?? Math.floor(index / frequencies.length);
+    const frequency = index % frequencies.length;
+    const iq = data => ["real", "imag"].map(k =>
+      data[k][position][state.tracePair][frequency].toPrecision(6)).join(", ");
+    const line = `Held ${position + 1} · pair ${state.tracePair} · ${frequencies[frequency]} Hz · measured (${iq(state.current.validation.iq)}) · predicted (${iq(prediction.predicted_iq)})`;
+    $("trace-reading").textContent = line;
+    slider.setAttribute("aria-valuetext", line);
+  };
+  slider.oninput = read;
+  read();
+}
+
+function selectTrace() {
+  const value = $("trace-position").value;
+  state.tracePosition = value === "all" ? null : Number(value);
+  state.tracePair = Number($("trace-pair").value);
+  $("trace-sample").value = "0";
+  if (state.tracePosition !== null) $("pose-view").value = `h${state.tracePosition}`;
+  render();
+}
+
 function drawPrediction() {
   const canvas = $("prediction-plot"), ctx = canvas.getContext("2d"), rect = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
   if (!ctx || !rect.width) return;
@@ -142,14 +252,47 @@ function drawPrediction() {
   const residualCanvas = $("residual-plot"), residualCtx = residualCanvas.getContext("2d"), residualRect = residualCanvas.getBoundingClientRect();
   residualCanvas.width = Math.round(residualRect.width*dpr); residualCanvas.height = Math.round(residualRect.height*dpr); residualCtx.setTransform(dpr,0,0,dpr,0,0); residualCtx.clearRect(0,0,residualRect.width,residualRect.height);
   for (const id of ["prediction-legend", "prediction-range", "residual-heading", "residual-range"]) $(id).hidden = true;
-  if (!prediction?.predicted_iq || !measured) { ctx.fillStyle="#8ca2b2"; ctx.font="12px sans-serif"; ctx.fillText("Fit first, then predict the held positions.", 16, 35); $("prediction-copy").textContent = "Measured and predicted IQ appear here after held-position evaluation. No held observations are used to refit or select a mode."; return; }
+  if (!prediction?.predicted_iq || !measured) {
+    const excluded = prediction?.status === "held-antenna-exclusion";
+    const label = excluded ? "Geometry prevents a held score." :
+      state.held ? "No scored prediction is available." : "Fit first, then predict the held positions.";
+    ctx.fillStyle="#8ca2b2"; ctx.font="12px sans-serif"; ctx.fillText(label, 16, 35);
+    canvas.setAttribute("aria-label",label);
+    residualCanvas.setAttribute("aria-label","No residual available");
+    $("prediction-copy").textContent = excluded
+      ? `${excludedReceivers(prediction)}. ${prediction.recovery || "Replace the held configuration and its simulated IQ."}`
+      : state.held ? "Review the training outcome before evaluating a held comparison."
+        : "Measured and predicted IQ appear here after held-position evaluation. No held observations are used to refit or select a mode.";
+    return;
+  }
   const predicted = prediction.predicted_iq;
-  const series = [measured.real.flatMap(p=>p[0]),predicted.real.flatMap(p=>p[0]),measured.imag.flatMap(p=>p[0]),predicted.imag.flatMap(p=>p[0])];
+  const pair = state.tracePair ?? 0, pose = state.tracePosition ?? null;
+  const trace = matrix => pose === null ? matrix.flatMap(p => p[pair]) : matrix[pose][pair];
+  const series = [measured.real, predicted.real, measured.imag, predicted.imag].map(trace);
+  const scope = pose === null ? "all held positions" : `held position ${pose + 1}`;
+  canvas.setAttribute("aria-label", `Measured and predicted IQ · ${scope} · pair ${pair}`);
   const maximum = Math.max(1e-12,...series.flat().map(Math.abs)), w=rect.width-68,h=rect.height-52;
   const samplesPerPose = state.current.training.frequencies_hz.length;
   ctx.strokeStyle="#3b5363";ctx.beginPath();ctx.moveTo(48,16+h/2);ctx.lineTo(48+w,16+h/2);ctx.stroke();
   const colors=["#73d4df","#d6f87b","#f5ad75","#c49eef"];
-  series.forEach((values,j)=>{ctx.strokeStyle=colors[j];ctx.lineWidth=1.6;ctx.setLineDash(j%2?[5,3]:[]);ctx.beginPath();values.forEach((v,i)=>{const x=48+w*i/Math.max(1,values.length-1),y=16+h/2-v/maximum*h*.44;i % samplesPerPose ? ctx.lineTo(x,y) : ctx.moveTo(x,y)});ctx.stroke();ctx.setLineDash([])});
+  function drawSeries(context, values, width, height, top, extent, color, dashed) {
+    context.strokeStyle = color; context.fillStyle = color;
+    context.lineWidth = dashed ? 1.6 : 1.4;
+    context.setLineDash(dashed ? [5, 3] : []);
+    context.beginPath();
+    values.forEach((v, i) => {
+      const x = 48 + width * (values.length === 1 ? .5 : i / (values.length - 1));
+      const y = top + height / 2 - v / extent * height * .44;
+      if (samplesPerPose === 1) {
+        // An isolated moveTo has no visible stroke. Keep coincident points visible.
+        const radius = dashed ? 2 : 4;
+        context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+      } else if (i % samplesPerPose === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    });
+    context.stroke(); context.setLineDash([]);
+  }
+  series.forEach((values, i) => drawSeries(ctx, values, w, h, 16, maximum, colors[i], i % 2));
   $("prediction-range").textContent = `Signal range ±${maximum.toPrecision(2)} · arbitrary units`;
   $("prediction-range").hidden = false; $("prediction-legend").hidden = false;
   const sigma = state.current.training.noise_std_per_component;
@@ -157,19 +300,27 @@ function drawPrediction() {
   if (!(denominator > 0)) {
     $("residual-heading").textContent = "Noiseless channel has zero amplitude. Relative residual trace is undefined.";
     $("residual-heading").hidden = false; residualCanvas.setAttribute("aria-label", "Relative residual trace is undefined because noise and held channel amplitude are zero.");
-    $("prediction-copy").textContent=`Mode ${state.selected+1}: channel 0 has zero measured amplitude and declared noise is zero. Its relative trace is undefined; inspect the full-channel prediction evidence. Scalar diagnostic: ${format(prediction.reduced_residual)}.`;
+    $("prediction-copy").textContent = `Mode ${state.selected + 1} · pair ${pair} has zero measured amplitude with zero noise. Its relative trace is undefined. Inspect the other pairs and position checks.`;
     return;
   }
   const residualSeries = [series[1].map((x,i)=>(x-series[0][i])/denominator), series[3].map((x,i)=>(x-series[2][i])/denominator)];
   const residualMax = Math.max(sigma?3:1e-6,...residualSeries.flat().map(Math.abs));
   const rw=residualRect.width-68,rh=residualRect.height-54;
   residualCtx.strokeStyle="#3b5363"; residualCtx.beginPath();residualCtx.moveTo(48,18+rh/2);residualCtx.lineTo(48+rw,18+rh/2);residualCtx.stroke();
-  residualSeries.forEach((values,i)=>{residualCtx.strokeStyle=colors[i*2];residualCtx.lineWidth=1.3;residualCtx.beginPath();values.forEach((v,j)=>{const x=48+rw*j/Math.max(1,values.length-1),y=18+rh/2-v/residualMax*rh*.44;j % samplesPerPose ? residualCtx.lineTo(x,y) : residualCtx.moveTo(x,y)});residualCtx.stroke()});
+  residualSeries.forEach((values, i) => drawSeries(residualCtx, values, rw, rh, 18, residualMax, colors[i * 2], false));
   residualCanvas.setAttribute("aria-label", sigma ? "Held complex residual components divided by the supplied noise standard deviation" : "Held complex residual components divided by held channel RMS amplitude");
   $("residual-heading").textContent = sigma ? "(predicted − held) / supplied noise σ · components are not whitened" : "Noiseless residual / held channel RMS amplitude";
   $("residual-range").textContent = `Range ±${residualMax.toPrecision(3)} · cyan real / orange imaginary`;
   $("residual-heading").hidden = false; $("residual-range").hidden = false;
-  $("prediction-copy").textContent=`Mode ${state.selected+1} · all held positions, channel 0. Diagnostic reduced residual ${format(prediction.reduced_residual)}; ${prediction.compatible?"compatible under the declared model":"prediction mismatch"}. ${sigma ? "The lower trace uses supplied noise σ, not covariance whitening or confidence bounds." : "The lower trace uses held channel RMS amplitude because supplied noise σ is zero; it is not a confidence bound."} The scalar diagnostic propagates gain-estimation noise; fitted-position uncertainty is not calibrated. Traces break between held positions; within each position samples follow frequency order. More channels are retained in the downloadable calculation.`;
+  $("prediction-copy").textContent = [
+    `Mode ${state.selected + 1} · ${scope} · pair ${pair}.`,
+    prediction.compatible ? "Compatible under the declared model." : "Prediction mismatch.",
+    sigma ? "The lower trace uses supplied noise σ without covariance whitening."
+          : "The lower trace uses held channel RMS amplitude because supplied noise σ is zero.",
+    "The scalar checks include gain estimation but do not calibrate position uncertainty.",
+    samplesPerPose === 1 ? "Squares mark the one frequency at each position."
+                         : "Traces break between held positions. Samples follow frequency order."
+  ].join(" ");
 }
 function renderPlan(result) {
   const panel = $("plan-result");
@@ -234,6 +385,8 @@ $("bind-held").onclick=()=>{let draft;try{draft=readDraft();if(!draft.validation
 for (const id of ["training-editor","validation-editor"]) $(id).addEventListener("input",()=>{invalidate(true);status("Draft edited. Apply before fitting or exporting.")});
 $("sweep-case").onchange=()=>{invalidate(false);setCurrent(state.examples[Number($("sweep-case").value)]);$("packet-error").textContent="";status("Original example restored. Fit receives training only.")};
 $("restore-packets").onclick=()=>$("sweep-case").onchange();
+$("trace-position").onchange = selectTrace;
+$("trace-pair").onchange = selectTrace;
 $("pose-view").onchange=()=>render();$("reveal-truth").onchange=()=>render();
 $("sweep-left").onclick=()=>viewer.orbit(-.18);$("sweep-right").onclick=()=>viewer.orbit(.18);$("sweep-reset").onclick=()=>viewer.reset();
 new ResizeObserver(drawPrediction).observe($("prediction-plot"));

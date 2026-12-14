@@ -32,6 +32,7 @@ jobs:
       - run: node tests/sweep-controls.mjs studio/sweep.js
       - run: node tests/plan-presentation.mjs studio/sweep.js
       - run: node tests/sweep-plot.mjs studio/sweep.js
+      - run: node tests/position-inspection.mjs studio/sweep.js
       - run: python tools/replay_evidence.py --output replay.json
       - run: python tools/replay_coherent.py --output coherent-replay.json
       - name: Build and verify isolated installed package
@@ -48,3 +49,10 @@ jobs:
           /tmp/phaseglass-installed/bin/python -c 'from importlib.metadata import distribution; d=distribution("phaseglass"); e={x.name:x.value for x in d.entry_points if x.group=="console_scripts"}; assert e["caustryn"]==e["phaseglass"]=="phaseglass.cli:main"; assert d.version=="0.2.2.dev0"; from phaseglass.resources import resource_root; r=resource_root(); assert "<title>PhaseGlass" in (r/"studio/index.html").read_text(); assert "<title>PhaseGlass" in (r/"studio/sweep.html").read_text()'
           /tmp/phaseglass-installed/bin/python -c 'from phaseglass.resources import resource_root; from phaseglass import solve; import json; r=resource_root(); assert (r/"studio/sweep.js").is_file(); p=json.loads((r/"examples/measurements/mirror-profiled.json").read_text()); assert solve(p)["candidate_count"]==2'
           /tmp/phaseglass-installed/bin/python "${GITHUB_WORKSPACE}/tools/verify_coherent_installed.py"
+
+      - name: Inspect a held-only mismatch in the installed Studio
+        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.12'
+        run: |
+          /tmp/phaseglass-installed/bin/python -m pip install --only-binary=:all: playwright==1.65.2
+          cd /tmp
+          /tmp/phaseglass-installed/bin/python "${GITHUB_WORKSPACE}/tools/check_held_browser.py"
