@@ -1,6 +1,8 @@
-# PhaseGlass RF · Caustryn
+# PhaseGlass-RF
 
-Caustryn is the repository for PhaseGlass RF, a simulated radio-location experiment. In its recorded antenna sweep, two different locations give the same predictions at positions held out of the fit.
+The repository is named Caustryn; the product is PhaseGlass-RF.
+
+Caustryn is the repository for PhaseGlass-RF, a simulated radio-location experiment. In its recorded antenna sweep, two different locations give the same predictions at positions held out of the fit.
 
 [Open the recorded study](https://nazeeh111.github.io/Caustryn/demo/) · [Read the experiment and assumptions](docs/presentation/README.md)
 
@@ -71,13 +73,13 @@ small positive errors are not physical precision or a hardware benchmark.
 
 The training-only ranking compares two supplied configurations against the retained mirror modes. The score is conditional on the point model and stable gains; it is not physical validation.
 
-![PhaseGlass RF studio showing two mirrored positions compatible with a synthetic radio packet](docs/phaseglass-rf-studio.jpg)
+![PhaseGlass-RF studio showing two mirrored positions compatible with a synthetic radio packet](docs/phaseglass-rf-studio.jpg)
 
 Both images are actual local synthetic calculations in the current interface. Historical release assets, the `phaseglass` Python package and data formats retain their original names for compatibility. Both console commands remain available. [Product verification](docs/product-verification.md).
 
 ## The actual local sweep
 
-<img src="docs/presentation/workbench-desktop.png" alt="Current local PhaseGlass RF workbench after fitting the synthetic coplanar training packet and predicting two withheld receiver configurations, retaining both reflected locations." width="100%">
+<img src="docs/presentation/workbench-desktop.png" alt="Current local PhaseGlass-RF workbench after fitting the synthetic coplanar training packet and predicting two withheld receiver configurations, retaining both reflected locations." width="100%">
 
 [Phone view](docs/presentation/workbench-mobile.png) · [Raw calculation](docs/presentation/mirror.result.json) · [Earlier recorded presentation](docs/presentation/README.md#preserve-the-model-and-historical-context)
 
@@ -101,7 +103,7 @@ The Python distribution and imports remain `phaseglass`. The historical 0.2.1 re
 1. The initial experiment returns two compatible positions with truth hidden.
 2. Choose **Find a receiver move**. The placement search compares their predicted
    signals after allowing an unknown constant complex gain on each link.
-3. Apply the move. PhaseGlass changes one receiver, generates a **new** packet,
+3. Apply the move. PhaseGlass-RF changes one receiver, generates a **new** packet,
    and solves again. The old measured IQ is never rewritten.
 4. Reveal simulated truth, then try **A convincing wrong answer**: an undeclared
    phase slope can produce an excellent fit several meters from the generator.
